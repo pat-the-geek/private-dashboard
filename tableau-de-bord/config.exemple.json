@@ -19,6 +19,17 @@
       "classement": null,
       "_page_surveillee": "Optional: a page you want to know whether indexing robots visit. The dashboard warns you when a crawler visits the site without ever opening that one.",
       "page_surveillee": null,
+      "_telechargements": "Optional: files you hand out from the site, an app outside any store for instance. Counted since they went online, humans apart, once per address and per day, 304s included (a CDN serves from its cache). « mises_a_jour » is optional too: the file the installed app reads to look for an update, and the start of the user-agent it sends — the dashboard then counts the copies in use.",
+      "telechargements": [
+        {
+          "nom": "My app for Mac",
+          "chemin": "/download/my-app.dmg",
+          "mises_a_jour": {
+            "chemin": "/download/version.json",
+            "agent": "MyApp/"
+          }
+        }
+      ],
       "imports": {
         "nom": "Items taken away",
         "chemin": "/hand-off-page",

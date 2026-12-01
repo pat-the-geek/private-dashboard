@@ -94,7 +94,8 @@ SITES = [{"nom": s["nom"],
           "page_surveillee": s.get("page_surveillee"),
           # ⚠️ This list is exhaustive: a key the configuration carries but that is not
           # repeated here never reaches audience(). "imports" was silently dropped that way.
-          "imports": s.get("imports")} for s in CONFIG.get("sites", [])]
+          "imports": s.get("imports"),
+          "telechargements": s.get("telechargements")} for s in CONFIG.get("sites", [])]
 _APPSTORE = CONFIG.get("appstore") or {}
 APPS = {a["id"]: a["nom"] for a in _APPSTORE.get("apps", [])}
 SKU = {a["sku"]: a["id"] for a in _APPSTORE.get("apps", []) if a.get("sku")}
@@ -110,6 +111,11 @@ NEUFS = {"1", "1F", "1T", "F1"}
 REPRIS = {"3", "3F", "F3"}
 MAJ = {"7", "7F", "F7"}
 ACHATS = {"IA1", "IA9", "IA1-M", "IAY"}
+# Combien de pays la carte « Where it installs » montre par app. Six ne sortait pas de la
+# poignée de pays évidents ; dix fait apparaître la queue, et c'est elle qui décide si une
+# fiche App Store mérite une langue de plus. Le chiffre est RENVOYÉ dans le JSON
+# (« pays_max ») : la note de la carte le lit au lieu de le réécrire.
+PAYS_MAX = 10
 
 # One nginx log line: … [timestamp] "request" code … "referer" "agent" "real address"
 LIGNE = re.compile(r'\[([^\]]+)\]\s+"(\w+)\s+(\S+)[^"]*"\s+(\d{3})')
@@ -230,6 +236,104 @@ def appareil(agent: str) -> str:
     if "Windows" in a: return "Windows"
     if "Linux" in a or "X11" in a: return "Linux"
     return "autre"
+
+
+# ── Files downloaded from the site ──────────────────────────────────────────────────
+# An app distributed outside a store has no Apple report to count it: the server log is the
+# only witness. Each entry of the site's « telechargements » names a file (« chemin »), and
+# optionally the address the installed app reads to look for an update (« mises_a_jour »:
+# « chemin » and the « agent » prefix the app sends), which says how many copies are in use.
+CODES_SERVIS = {"200", "206", "304"}
+
+
+def telechargements(site: dict, types: dict, couverts: list) -> list[dict]:
+    """Downloads of each declared file: since the start AND day by day.
+
+    ⚠️ The whole log is read, not only the window: the total is « since the file went
+    online », and a 30-day window would quietly forget the first month.
+    ⚠️ A 304 counts. The CDN keeps the file and asks the server whether it changed; the
+    visitor still received it, from the cache. Counting only the 200s missed half of them.
+    ⚠️ One address counts once a day: a resumed download, or one cut in ranges (206),
+    writes several lines for a single file.
+    """
+    liste = site.get("telechargements") or []
+    if not liste:
+        return []
+    fichiers = {t["chemin"]: t for t in liste if t.get("chemin")}
+    veilles = {t["mises_a_jour"]["chemin"]: t for t in liste
+               if (t.get("mises_a_jour") or {}).get("chemin")}
+    vus = {c: set() for c in fichiers}                       # (jour, adresse)
+    vus_h = {c: set() for c in fichiers}
+    premier = {}
+    copies = {c: collections.defaultdict(set) for c in veilles}   # jour → adresses
+    versions = {c: collections.defaultdict(set) for c in veilles}  # version → adresses (7 j)
+    # Les sept derniers jours, aujourd’hui compris : un Mac installé ce matin est en service.
+    sept = set(couverts[-7:]) if couverts else set()
+    for journal in sorted(glob.glob(os.path.expanduser(site.get("journaux") or ""))):
+        with open(journal, encoding="utf-8", errors="replace") as f:
+            for l in f:
+                if "/" not in l:
+                    continue
+                m = LIGNE.search(l)
+                if not m:
+                    continue
+                quand, methode, chemin, code = m.groups()
+                brut = chemin.split("?")[0]
+                if methode != "GET" or code not in CODES_SERVIS or \
+                        (brut not in fichiers and brut not in veilles):
+                    continue
+                j = jour_local(quand)
+                if not j:
+                    continue
+                a = ADRESSE.search(l.rstrip())
+                ip = (a.group(1) if a else "").strip()
+                t = (types.get(ip) or {}).get("type")
+                if t == "SCANNER":
+                    continue
+                ag = AGENT.search(l)
+                agent = ag.group(1) if ag else ""
+                if brut in fichiers:
+                    # Un moteur d'indexation qui aspire le fichier n'est pas un téléchargement.
+                    if any(x.lower() in agent.lower() for x in INDEXEURS + ("bot", "spider", "crawl")):
+                        continue
+                    vus[brut].add((j, ip))
+                    if t in HUMAIN:
+                        vus_h[brut].add((j, ip))
+                    premier[brut] = min(premier.get(brut, j), j)
+                if brut in veilles:
+                    prefixe = veilles[brut]["mises_a_jour"].get("agent") or ""
+                    # Seule l'app compte : la page, elle aussi, lit ce fichier pour afficher
+                    # la version, et chaque visite se serait comptée comme un Mac.
+                    if not prefixe or not agent.startswith(prefixe):
+                        continue
+                    copies[brut][j].add(ip)
+                    if j in sept:
+                        v = agent[len(prefixe):].split()[0] if agent[len(prefixe):] else "?"
+                        versions[brut][v].add(ip)
+    sortie = []
+    for c, t in fichiers.items():
+        jours_t = collections.Counter(j for j, _ in vus[c])
+        jours_h = collections.Counter(j for j, _ in vus_h[c])
+        veille_c = (t.get("mises_a_jour") or {}).get("chemin")
+        entree = {
+            "nom": t.get("nom") or c, "chemin": c, "depuis": premier.get(c),
+            "total": len(vus[c]), "humains": len(vus_h[c]),
+            "serie": [{"jour": j, "total": jours_t.get(j, 0), "humains": jours_h.get(j, 0)}
+                      for j in couverts],
+        }
+        if veille_c in copies:
+            par_jour = copies[veille_c]
+            entree["en_service"] = {
+                # Une adresse par jour : sans identifiant, c'est tout ce qu'on peut savoir.
+                # ⚠️ Pas de somme sur plusieurs jours : une adresse IPv6 temporaire change
+                # chaque jour, le même Mac se compterait sept fois en une semaine.
+                "serie": [{"jour": j, "n": len(par_jour.get(j, ()))} for j in couverts],
+                "max7": max((len(par_jour.get(j, ())) for j in sept), default=0),
+                "versions": [{"version": v, "n": len(ips)} for v, ips in
+                             sorted(versions[veille_c].items(), key=lambda x: -len(x[1]))],
+            }
+        sortie.append(entree)
+    return sortie
 
 
 def audience(site: dict) -> dict:
@@ -527,6 +631,7 @@ def audience(site: dict) -> dict:
                                      ("not in the table", imports_grp.get("?", 0)))
                                     if n])}
                     if imports_val else None),
+        "telechargements": telechargements(site, types, couverts),
         "moteurs": [{"nom": n,
                      "serie": [c.get(j, 0) for j in couverts],
                      "total": sum(v for k, v in c.items() if k != "page"),
@@ -844,8 +949,9 @@ def appstore() -> dict:
             "id": i, "nom": APPS[i], "premier_jour": premiers.get(i),
             "neufs": cumul[i]["neufs"], "repris": cumul[i]["repris"],
             "maj": cumul[i]["maj"], "achats": cumul[i]["achats"],
-            "pays": [{"code": k, "n": v} for k, v in pays[i].most_common(6)],
+            "pays": [{"code": k, "n": v} for k, v in pays[i].most_common(PAYS_MAX)],
         } for i in APPS],
+        "pays_max": PAYS_MAX,
         "recettes": recettes_classees(recettes),
         "appareils": [{"nom": k, "n": v} for k, v in appareils.most_common()],
         "serie": [{"jour": j,

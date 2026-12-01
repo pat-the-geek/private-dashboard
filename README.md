@@ -38,7 +38,9 @@ average — in green or red, so that a bad day is seen rather than read.
 - **Installs**: first downloads on the last day Apple has published;
 - **Last purchase**: how many days since you sold anything — past a week, the tile says so;
 - **Revenue**: the total since the start, per currency;
-- **Exits to the App Store**: clicks on your `/go/` links.
+- **Exits to the App Store**: clicks on your `/go/` links;
+- **per downloaded file**: human downloads since it went online, and how many copies are in
+  use, for an app you hand out from your own site.
 
 Below them, **alerts**: a version that is ready but never submitted, an indexing robot that
 crawls the site without ever opening the page you are watching, an address that answered an
@@ -72,6 +74,26 @@ a **dead link**, and the table says which page it was followed from.
 ⛔ Without this section the dashboard only ever saw `200`. Six addresses withdrawn from one of
 our sites stayed weeks in a search engine's index, and we learned it by querying the engine:
 the log had been watching them go by all along.
+
+### Downloads
+
+For an app you distribute from your own site, outside any store: no store report will ever
+count it, and the server log is the only witness. Per declared file, the downloads **by a
+human** and **in all**, since the file went online, then day by day.
+
+- One address counts **once a day**: a resumed download, or one cut in ranges (`206`), writes
+  several lines for a single file.
+- A **`304` counts**. A CDN that keeps the file asks your server whether it changed, then serves
+  it from its cache: the visitor still got it. Counting only the `200`s missed half of them.
+- Indexing engines and robots are left out; « in all » keeps `curl` and the addresses not yet
+  classified.
+
+**Copies in use** (optional): if the app looks for an update by reading a file on your site,
+name that file and the start of the user-agent the app sends. The dashboard then shows, day
+by day, how many addresses the app read it from, and which versions over the last seven days.
+It shows the **busiest day of the last seven, never a sum**: a temporary IPv6 address changes
+every day, and the same computer would count seven times in a week. The page that displays
+the version may read the same file — the user-agent prefix is what keeps visitors out.
 
 ### To the App Store
 
@@ -199,6 +221,7 @@ cp tableau-de-bord/config.exemple.json tableau-de-bord/config.json
 | `sites[].journaux` | a file pattern, for example `~/sites/my-site/logs/access-*.log` |
 | `sites[].classement` | **optional** — a script that writes a CSV `ip,type,provenance,user_agent` |
 | `sites[].page_surveillee` | **optional** — a page you want to know whether indexing robots visit; the dashboard warns you when a crawler ignores it |
+| `sites[].telechargements[]` | **optional** — files handed out from the site: `nom`, `chemin` (`/download/my-app.dmg`), and `mises_a_jour` with the `chemin` the app reads for updates and the `agent` prefix it sends (`MyApp/`) |
 | `appstore.env` | a file carrying `ASC_VENTES_KEY_ID`, `ASC_VENTES_ISSUER_ID` and `ASC_VENDOR` |
 | `appstore.rapports` | the directory holding Apple's daily reports (`ventes-YYYY-MM-DD.tsv`) |
 | `appstore.apps[]` | `id` (Apple Identifier), `nom`, `sku` |

@@ -143,6 +143,35 @@ td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Une adresse de rapport fait quatre-vingts caractères sans un espace : sans cette règle
    elle pousse le tableau hors de l'écran du téléphone. Elle se coupe, rien n'est perdu. */
 td { overflow-wrap: anywhere; }
+/* ⛔ Mais un EN-TÊTE ne se coupait pas, lui, et c'est ce qui chassait le tableau des installs
+   hors de l'écran sur iPhone (constaté le 20/11/2026) : un nom d'app de deux mots posait un plancher
+   de 84 px à sa colonne, le tableau mesurait 371 px dans une carte de 341, et la page gagnait un
+   défilement horizontal. Un en-tête est un libellé court : qu'il se coupe sur deux lignes ne coûte
+   rien, et la colonne retombe à la largeur de ses chiffres. */
+th { overflow-wrap: anywhere; }
+/* ⚠️ Et à l'inverse, la colonne du jour ne doit JAMAIS se couper : `overflow-wrap: anywhere`
+   coupait « 17 Nov » en « 17 / No / v », trois lignes pour six caractères. */
+.jours td:first-child { white-space: nowrap; overflow-wrap: normal; }
+
+/* ⭐ Sur un téléphone, les en-têtes d'applications se lisent À LA VERTICALE (20/11/2026). Un
+   nom couché ne coûte plus qu'une largeur de caractère à sa colonne, et surtout il reste ENTIER :
+   laisser l'en-tête se couper coupait un nom d'app en deux morceaux, lisibles mais laids. Mesuré à 375 px : les quatre colonnes d'applications passent de 48-83 px
+   à 39 px chacune, et le tableau tient en 307 px dans une carte de 341.
+   ⚠️ `transform: rotate(180deg)` par-dessus `vertical-rl` fait lire de BAS EN HAUT, le sens
+   habituel d'un en-tête couché ; sans lui on lirait de haut en bas, la tête à l'envers. */
+@media (max-width: 560px) {
+  /* ⚠️ Un cran de police en moins, pour la seule raison qu'un en-tête COUCHÉ se mesure en
+     HAUTEUR : à 0,7 rem il occupait 145 px, soit la moitié d'un écran de téléphone avant le
+     premier chiffre. Mesuré sur le tableau réel : 0,64 rem → 131 px, 0,60 → 125, 0,58 → 121.
+     L'interlettrage passe de 0,05 à 0,03 em, qui compte double à la verticale. */
+  .jours th { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap;
+              overflow-wrap: normal; vertical-align: bottom; text-align: left;
+              font-size: 0.58rem; letter-spacing: 0.03em;
+              padding: 0.35rem 0.1rem 0.45rem; }
+  /* Sauf la première : « Day » est court, le coucher ne gagnerait rien et casserait la lecture. */
+  .jours th:first-child { writing-mode: horizontal-tb; transform: none; text-align: left;
+                          vertical-align: bottom; }
+}
 tr.total td { font-weight: 700; border-top: 1px solid var(--border); }
 
 /* ── Key/value lists ─────────────────────────────────────────────────────── */

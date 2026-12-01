@@ -300,6 +300,26 @@
       });
     });
 
+    // Ce qu'on distribue hors d'un store : aucun rapport d'Apple ne le compte, le journal
+    // du serveur est le seul témoin. Les humains d'abord ; les Mac qui cherchent une mise à
+    // jour disent combien de copies tournent vraiment.
+    (d.sites || []).forEach(function (s) {
+      (s.telechargements || []).forEach(function (t) {
+        var hier = t.serie.length > 1 ? t.serie[t.serie.length - 2] : null;
+        var sept = t.serie.slice(-8, -1);
+        var tot7 = sept.reduce(function (a, x) { return a + x.humains; }, 0);
+        var es = t.en_service;
+        fiches += fiche({
+          picto: 'telech', titre: t.nom, chiffre: t.humains,
+          unite: 'human download' + (t.humains > 1 ? 's' : '')
+            + (t.depuis ? ' since ' + jourCourt(t.depuis) : ''),
+          courbe: courbe(sept.map(function (x) { return x.humains; })),
+          ref: (hier ? hier.humains + ' yesterday · ' : '') + tot7 + ' over 7 days',
+          badge: es ? (es.max7 + ' in use') : null, ton: 'egal'
+        });
+      });
+    });
+
     var attente = [];
     (d.fiches ? d.fiches.apps : []).forEach(function (x) {
       x.plateformes.forEach(function (p) {
@@ -451,6 +471,38 @@
            }).join('') + '</tbody></table>';
     }
     return h + '</div>';
+  }
+
+  // ── Downloads from the site ────────────────────────────────────────────────────────
+  function telechargements(s) {
+    return (s.telechargements || []).map(function (t) {
+      var jours = t.serie.map(function (x) { return x.jour; });
+      var es = t.en_service;
+      var h = '<div class="carte"><h3>' + e(t.nom) + '</h3>'
+        + '<p class="sous">' + e(s.nom) + e(t.chemin)
+        + (t.depuis ? ' — online since ' + e(jourCourt(t.depuis)) : '') + '</p>'
+        + '<div class="tuiles">' + tuile(t.humains, 'by a human', true) + tuile(t.total, 'in all')
+        + (es ? tuile(es.max7, 'in use (best of 7 days)') : '') + '</div>';
+      if (jours.length) {
+        h += '<p class="sous">Human downloads, day by day</p>'
+          + barres(t.serie.map(function (x) { return x.humains; }), jours);
+      }
+      if (es && jours.length) {
+        h += '<p class="sous">Copies looking for an update, day by day</p>'
+          + barres(es.serie.map(function (x) { return x.n; }), jours);
+        if (es.versions.length) {
+          h += '<table><thead><tr><th>Version (7 days)</th><th>Copies</th></tr></thead><tbody>'
+            + es.versions.map(function (v) {
+                return '<tr><td>' + e(v.version) + '</td><td class="n">' + v.n + '</td></tr>';
+              }).join('') + '</tbody></table>';
+        }
+      }
+      return h + '<p class="note">One address counts once a day, and a 304 counts: the CDN '
+        + 'serves the file from its cache after asking whether it changed. Robots and '
+        + 'indexing engines are left out of both figures; « in all » keeps curl and the '
+        + 'addresses not yet classified. « In use » is the busiest day of the last seven, '
+        + 'never a sum: a temporary IPv6 address changes every day.</p></div>';
+    }).join('');
   }
 
   function departs(s) {
@@ -653,7 +705,7 @@
         + barres(a.serie.map(function (x) {
             return tous.reduce(function (t, nom) { return t + (x[nom] || 0); }, 0);
           }), jours, reperes)
-        + '<table><thead><tr><th>Day</th>'
+        + '<table class="jours"><thead><tr><th>Day</th>'
         + cols.map(function (c) { return '<th>' + e(c.nom) + '</th>'; }).join('')
         + '<th>Upd.</th></tr></thead><tbody>'
         + a.serie.slice(-7).reverse().map(function (x) {
@@ -681,8 +733,12 @@
                        + '<td class="n">' + n(p.n) + '</td></tr>';
                 }).join('') + '</tbody></table>';
           }).join('')
-        + '<p class="note">Only the top six per app: Apple reports a country for a first '
-        + 'download, not for an update.</p></div>';
+        // Le plafond vient du générateur (« pays_max ») : l'écrire ici aussi, c'est se
+        // condamner à une note qui mentira le jour où on le changera. 6 en repli, qui est
+        // le plafond de tout relevé écrit avant le 01/12/2026 — encore servi jusqu'au
+        // prochain recalcul.
+        + '<p class="note">Only the top ' + (a.pays_max || 6) + ' per app: Apple reports a '
+        + 'country for a first download, not for an update.</p></div>';
     }
     if (a.appareils && a.appareils.length) {
       h += '<div class="carte"><h3>Installed devices</h3><p class="sous">Since the start</p>'
@@ -1020,6 +1076,7 @@
       bloc('apercu', 'At a glance', essentiel(d));
       bloc('apercu', 'System', technique(d.technique));
       bloc('audience', 'Site audience', joindre(site));
+      bloc('audience', 'Downloads', joindre(telechargements));
       bloc('audience', 'What answers wrong', joindre(erreurs));
       bloc('audience', 'What people take away', joindre(function (s) {
         return (s.imports && s.imports.total) ? imports(s) : '';
