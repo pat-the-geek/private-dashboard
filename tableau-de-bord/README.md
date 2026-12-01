@@ -85,8 +85,9 @@ human** and **in all**, since the file went online, then day by day.
   several lines for a single file.
 - A **`304` counts**. A CDN that keeps the file asks your server whether it changed, then serves
   it from its cache: the visitor still got it. Counting only the `200`s missed half of them.
-- Indexing engines and robots are left out; « in all » keeps `curl` and the addresses not yet
-  classified.
+- Indexing engines and robots are left out, and so are the addresses your classifier excludes
+  (yours, at home): your own tests never count. « In all » keeps `curl` and the addresses not
+  yet classified.
 
 **Copies in use** (optional): if the app looks for an update by reading a file on your site,
 name that file and the start of the user-agent the app sends. The dashboard then shows, day

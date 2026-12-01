@@ -287,6 +287,11 @@ def telechargements(site: dict, types: dict, couverts: list) -> list[dict]:
                     continue
                 a = ADRESSE.search(l.rstrip())
                 ip = (a.group(1) if a else "").strip()
+                # ⛔ Une adresse que le classement ne connaît pas est une adresse qu'il EXCLUT :
+                # le propriétaire du site, chez lui. Ses propres essais faisaient le total
+                # (01/12/2026 : quatre téléchargements « en tout », tous de la maison).
+                if types and ip not in types:
+                    continue
                 t = (types.get(ip) or {}).get("type")
                 if t == "SCANNER":
                     continue

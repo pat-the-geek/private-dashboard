@@ -499,8 +499,9 @@
       }
       return h + '<p class="note">One address counts once a day, and a 304 counts: the CDN '
         + 'serves the file from its cache after asking whether it changed. Robots and '
-        + 'indexing engines are left out of both figures; « in all » keeps curl and the '
-        + 'addresses not yet classified. « In use » is the busiest day of the last seven, '
+        + 'indexing engines are left out of both figures, and so are the addresses the '
+        + 'classifier excludes — yours, at home; « in all » keeps curl and the addresses not '
+        + 'yet classified. « In use » is the busiest day of the last seven, '
         + 'never a sum: a temporary IPv6 address changes every day.</p></div>';
     }).join('');
   }
