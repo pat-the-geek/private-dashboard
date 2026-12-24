@@ -21,7 +21,9 @@ each other are worth nothing:
   otherwise the week the clocks change is wrong;
 - on the App Store side, rows are grouped by **Apple Identifier** and never by title: an app
   renamed along the way shows up under two titles and would be counted twice. Only types
-  1/1F/1T/F1 are first downloads; IA1 is a purchase; revenue is summed per currency only.
+  1/1F/1T/F1 are first downloads; IA1 is a purchase; revenue is summed per
+  currency, and the single total that adds them up is an ESTIMATE at a day's rate, never
+  what Apple pays.
 
     python3 scripts/tableau-de-bord.py [--sortie tableau-de-bord/donnees.json]
 """
@@ -31,6 +33,7 @@ import argparse
 import collections
 import csv
 import glob
+import hashlib
 import json
 import os
 import re
@@ -95,7 +98,12 @@ SITES = [{"nom": s["nom"],
           # ⚠️ This list is exhaustive: a key the configuration carries but that is not
           # repeated here never reaches audience(). "imports" was silently dropped that way.
           "imports": s.get("imports"),
-          "telechargements": s.get("telechargements")} for s in CONFIG.get("sites", [])]
+          "telechargements": s.get("telechargements"),
+          # ⛔ "agents" fell into exactly this trap on 2026-12-24: added to the configuration,
+          # not repeated here, so the rubric shipped EMPTY and said nothing. The warning above
+          # was already written — and a unit test that calls outils_agents() with a hand-built
+          # site dict cannot catch it, because it bypasses this projection. Test through main().
+          "agents": s.get("agents")} for s in CONFIG.get("sites", [])]
 _APPSTORE = CONFIG.get("appstore") or {}
 APPS = {a["id"]: a["nom"] for a in _APPSTORE.get("apps", [])}
 SKU = {a["sku"]: a["id"] for a in _APPSTORE.get("apps", []) if a.get("sku")}
@@ -338,6 +346,125 @@ def telechargements(site: dict, types: dict, couverts: list) -> list[dict]:
                              sorted(versions[veille_c].items(), key=lambda x: -len(x[1]))],
             }
         sortie.append(entree)
+    return sortie
+
+
+# ── Les outils qu'un agent peut appeler dans une page ───────────────────────────────
+# ⛔ UN WEBMCP VIT DANS LE NAVIGATEUR. Ses outils agissent sur la page déjà chargée, et
+# leurs appels ne touchent donc PAS le serveur. Le journal ne sait dire que deux choses,
+# et les confondre ferait lire un usage là où il n'y a qu'une visite :
+#   « chemins » — le module chargé : les outils ont été OFFERTS. Une visite ordinaire suffit,
+#                 un humain qui ne saura jamais qu'ils existent les fait compter.
+#   « appels »  — un fichier que SEUL un appel d'outil demande : là, un outil a vraiment SERVI.
+# ⭐ C'est l'ÉCART entre les deux qui informe, jamais l'un des deux seul : mesuré le
+# 24/12/2026, l'annuaire offrait ses outils 478 fois pour 25 appels, dont 12 en curl et 9
+# d'un Chrome sans fenêtre de la maison — soit quatre appels de tiers en quatre mois.
+# ⛔ ET LE LECTEUR WEB N'A AUCUN SECOND CHEMIN : ses onze outils lisent le document déjà
+# là, aucun appel ne laisse de trace. Afficher « 400 » pour lui serait un mensonge par
+# omission, d'où « muet » dans la configuration, qui fait DIRE à la carte ce qu'elle ignore.
+# ⭐ Le NOMBRE d'outils se COMPTE dans le module, il ne s'écrit pas dans la configuration :
+# « un chiffre, un seul endroit ». Écrit à la main dans un config.json versionné, il
+# périmerait au premier outil ajouté, et personne ne relit un nombre qui a l'air juste.
+DECLARATION = re.compile(r"""^\s*name:\s*["']([a-z_][a-z0-9_]*)["']""", re.M)
+
+
+def compte_outils(fichier) -> int | None:
+    """Combien d'outils un module WebMCP déclare. None si le fichier est illisible.
+
+    ⚠️ Un chemin fautif NE DOIT PAS passer en silence : il rendrait simplement None, la
+    carte omettrait le nombre, et personne ne verrait qu'il manque. Vécu à l'essai du
+    24/12/2026 — une machine de développement portait un clone MORT du dépôt qui n'a pas le
+    module du 12/12, et le compte est sorti vide sans un mot.
+    """
+    try:
+        n = len(DECLARATION.findall(vers_chemin(fichier).read_text(encoding="utf-8")))
+        if not n:
+            print(f"  no tool declared in {fichier}")
+        return n or None
+    except Exception as exc:
+        print(f"  tool module unreadable ({fichier}: {exc})")
+        return None
+
+
+def outils_agents(site: dict, types: dict, couverts: list) -> list[dict]:
+    """Ce qu'un agent trouve sur le site : outils offerts, et outils réellement appelés.
+
+    ⚠️ Tout le journal est lu, pas seulement la fenêtre : ces appels se comptent par
+    dizaines sur quatre mois, et trente jours en montreraient zéro la plupart du temps.
+    La série quotidienne, elle, reste bornée à la fenêtre comme le reste de la page.
+    """
+    liste = site.get("agents") or []
+    if not liste:
+        return []
+    # chemin brut → (rang de l'entrée, "offert" | "appel")
+    ou = {}
+    for i, t in enumerate(liste):
+        for c in t.get("chemins") or []:
+            ou[c] = (i, "offert")
+        for c in t.get("appels") or []:
+            ou[c] = (i, "appel")
+    if not ou:
+        return []
+    offerts = [collections.Counter() for _ in liste]      # jour → requêtes
+    appels = [collections.Counter() for _ in liste]
+    adr_o = [set() for _ in liste]
+    adr_a = [set() for _ in liste]
+    premier = [None] * len(liste)
+    for journal in sorted(glob.glob(os.path.expanduser(site.get("journaux") or ""))):
+        with open(journal, encoding="utf-8", errors="replace") as f:
+            for l in f:
+                if "/" not in l:
+                    continue
+                m = LIGNE.search(l)
+                if not m:
+                    continue
+                quand, methode, chemin, code = m.groups()
+                brut = chemin.split("?")[0]
+                if methode != "GET" or code not in CODES_SERVIS or brut not in ou:
+                    continue
+                j = jour_local(quand)
+                if not j:
+                    continue
+                a = ADRESSE.search(l.rstrip())
+                ip = (a.group(1) if a else "").strip()
+                # ⛔ Même règle que les téléchargements : une adresse que le classement ne
+                # connaît pas est une adresse qu'il EXCLUT — le propriétaire du site, chez
+                # lui. Sans cela la rubrique ne montrerait que ses propres essais, ce qui
+                # est exactement ce que le journal contenait le 24/12/2026.
+                if types and ip not in types:
+                    continue
+                if (types.get(ip) or {}).get("type") == "SCANNER":
+                    continue
+                ag = AGENT.search(l)
+                agent = ag.group(1) if ag else ""
+                # Un moteur qui aspire un fichier .js n'offre d'outil à personne.
+                if any(x.lower() in agent.lower()
+                       for x in INDEXEURS + ("bot", "spider", "crawl")):
+                    continue
+                i, genre = ou[brut]
+                premier[i] = j if premier[i] is None else min(premier[i], j)
+                if genre == "offert":
+                    offerts[i][j] += 1
+                    adr_o[i].add(ip)
+                else:
+                    appels[i][j] += 1
+                    adr_a[i].add(ip)
+    sortie = []
+    for i, t in enumerate(liste):
+        sortie.append({
+            "nom": t.get("nom") or (t.get("chemins") or ["?"])[0],
+            "chemins": t.get("chemins") or [],
+            "mesure": t.get("mesure") or "outils",
+            "outils": compte_outils(t["source"]) if t.get("source") else None,
+            "muet": t.get("muet"),
+            "depuis": premier[i],
+            "offerts": sum(offerts[i].values()),
+            "offerts_adresses": len(adr_o[i]),
+            "appels": sum(appels[i].values()) if t.get("appels") else None,
+            "appels_adresses": len(adr_a[i]) if t.get("appels") else None,
+            "serie": [{"jour": j, "offerts": offerts[i].get(j, 0),
+                       "appels": appels[i].get(j, 0)} for j in couverts],
+        })
     return sortie
 
 
@@ -637,6 +764,7 @@ def audience(site: dict) -> dict:
                                     if n])}
                     if imports_val else None),
         "telechargements": telechargements(site, types, couverts),
+        "agents": outils_agents(site, types, couverts),
         "moteurs": [{"nom": n,
                      "serie": [c.get(j, 0) for j in couverts],
                      "total": sum(v for k, v in c.items() if k != "page"),
@@ -878,6 +1006,43 @@ def recettes_classees(recettes) -> list[dict]:
     return ordre
 
 
+
+def recettes_converties(recettes) -> dict | None:
+    """One total out of several currencies — an ESTIMATE, and it says so everywhere.
+
+    Four currencies side by side turn "how much in all?" into a puzzle; ordering them (see
+    above) only made the puzzle readable. Converting answers the question.
+
+    ⭐ The rates are WRITTEN DOWN in the configuration, not fetched. a deliberate call:
+    the rate may be approximate, there is no need for a day-to-day update. At these amounts a
+    few per cent of drift is noise, and a figure already labelled "≈" does not become truer by
+    costing a network call every morning — Apple converts at its own rate anyway, on the day it
+    pays. So: no HTTP, no cache, nothing that can fail at five in the morning.
+
+    ⚠️ A currency with no rate is NOT dropped in silence: it is named in "manquantes", and the
+    total is then read for what it is, partial. That is also how a NEW selling country announces
+    itself — the note names the currency, and a line goes into the configuration.
+    """
+    reference = (_APPSTORE.get("monnaie") or "").strip().upper()
+    cours = _APPSTORE.get("cours") or {}
+    taux = {k.upper(): float(v) for k, v in (cours.get("taux") or {}).items() if v}
+    lignes = [(m.upper(), v) for m, v in recettes.items() if m and v]
+    # Une seule monnaie : rien à additionner, et le chiffre nu vaut mieux qu'une estimation
+    # de lui-même. Pas de cours écrits : l'affichage d'avant, jamais un total muet.
+    if not reference or not taux or len(lignes) < 2:
+        return None
+    total, manquantes = 0.0, []
+    for m, v in lignes:
+        if m == reference:
+            total += v
+        elif (t := taux.get(m)):
+            total += v / t          # la configuration donne 1 référence = t monnaie
+        else:
+            manquantes.append(m)
+    return {"monnaie": reference, "montant": round(total, 2),
+            "date": cours.get("date"), "manquantes": sorted(manquantes)}
+
+
 def technique() -> dict | None:
     c = CONFIG.get("technique") or {}
     if not c:
@@ -889,6 +1054,75 @@ def technique() -> dict | None:
          "moteur": moteur(),
          "maj": maj_moteur(c.get("maj_moteur"))}
     return d if any(d.values()) else None
+
+
+# ── L'icône de chaque app ───────────────────────────────────────────────────────────
+# ⭐ Prise UNE FOIS chez Apple, puis gardée sur le disque. La page est privée, servie sur le
+# tailnet : une icône chargée depuis le CDN d'Apple à chaque ouverture lui dirait qui la
+# regarde, et quand. Elle doit donc voyager avec le tableau de bord, pas être empruntée.
+# ⚠️ L'ADRESSE PORTE UNE EMPREINTE, ET CE N'EST PAS DÉCORATIF. Le service worker sert « le
+# reste — feuille, icônes, manifeste » DEPUIS LE CACHE D'ABORD, en comptant sur une adresse
+# qui change avec le contenu. À adresse fixe, une icône refaite resterait l'ancienne pour
+# toujours, et personne ne s'en apercevrait — c'est une image, on ne la relit pas.
+# ⚠️ Une app sans icône n'est pas une panne : la page écrit alors le nom seul, comme avant.
+JOURS_ICONE = 30
+
+
+def icones() -> dict:
+    """L'icône de chaque app, par NOM — c'est par le nom que la page les désigne partout."""
+    if not APPS:
+        return {}
+    import urllib.request
+    dossier = RACINE / "tableau-de-bord" / "icones"
+    dossier.mkdir(parents=True, exist_ok=True)
+    out = {}
+    for ident, nom in APPS.items():
+        # ⛔ L'EXTENSION SE LIT DANS LES OCTETS, PAS DANS L'ADRESSE. « artworkUrl512 » finit
+        # par .png et rend un JPEG (vérifié le 24/12/2026 sur les quatre apps). Servi en
+        # image/png derrière le « nosniff » que pose tableau-de-bord/nginx.conf, le
+        # navigateur REFUSE de l'afficher — et une image absente ne se remarque pas.
+        existant = [f for f in (dossier / f"{ident}.jpg", dossier / f"{ident}.png")
+                    if f.exists()]
+        fichier = existant[0] if existant else None
+        vieille = (fichier is None
+                   or (time.time() - fichier.stat().st_mtime) > JOURS_ICONE * 86400)
+        if vieille:
+            try:
+                # ⛔ Aucun identifiant personnel ne part chez Apple : l'identifiant public de
+                # l'app, et rien d'autre. Pas de clé, pas de compte — c'est la fiche publique.
+                req = urllib.request.Request(
+                    f"https://itunes.apple.com/lookup?id={ident}",
+                    headers={"User-Agent": "dashboard/1.0"})
+                with urllib.request.urlopen(req, timeout=12) as rep:
+                    fiche = json.loads(rep.read().decode("utf-8"))
+                res = (fiche.get("results") or [{}])[0]
+                url = res.get("artworkUrl512") or res.get("artworkUrl100")
+                if not url:
+                    print(f"  no artwork for {nom}")
+                    continue
+                req = urllib.request.Request(url, headers={"User-Agent": "dashboard/1.0"})
+                with urllib.request.urlopen(req, timeout=20) as rep:
+                    octets = rep.read()
+                if octets.startswith(b"\x89PNG\r\n\x1a\n"):
+                    ext = "png"
+                elif octets.startswith(b"\xff\xd8\xff"):
+                    ext = "jpg"
+                else:
+                    print(f"  unknown image format for {nom}, kept out")
+                    continue
+                for vieux in existant:
+                    if vieux.suffix != "." + ext:
+                        vieux.unlink()
+                fichier = dossier / f"{ident}.{ext}"
+                fichier.write_bytes(octets)
+                print(f"  icon fetched for {nom} ({len(octets) // 1024} kB, {ext})")
+            except Exception as exc:
+                # Une icône manquante ne doit pas coûter le tableau de bord du matin.
+                print(f"  icon unavailable for {nom} ({exc})")
+        if fichier is not None and fichier.exists():
+            empreinte = hashlib.sha256(fichier.read_bytes()).hexdigest()[:8]
+            out[nom] = f"icones/{fichier.name}?v={empreinte}"
+    return out
 
 
 def appstore() -> dict:
@@ -958,6 +1192,7 @@ def appstore() -> dict:
         } for i in APPS],
         "pays_max": PAYS_MAX,
         "recettes": recettes_classees(recettes),
+        "recettes_total": recettes_converties(recettes),
         "appareils": [{"nom": k, "n": v} for k, v in appareils.most_common()],
         "serie": [{"jour": j,
                    **{APPS[i]: par_jour[j].get(i + ":neufs", 0) for i in APPS},
@@ -1268,6 +1503,7 @@ def main() -> int:
             print(f"  {'':<22}{e['total']:>5} wrong answers · {e['humains']} to a human,"
                   f" {e['moteurs']} to an indexer, {e['autres']} to other robots"
                   f" · {' '.join(c['code'] + '×' + str(c['n']) for c in e['codes'])}")
+    data["icones"] = icones()
     data["appstore"] = appstore()
     data["fils"] = les_fils()
     data["fiches"] = fiches()

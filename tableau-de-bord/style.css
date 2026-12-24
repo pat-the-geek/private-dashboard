@@ -171,8 +171,35 @@ th { overflow-wrap: anywhere; }
   /* Sauf la première : « Day » est court, le coucher ne gagnerait rien et casserait la lecture. */
   .jours th:first-child { writing-mode: horizontal-tb; transform: none; text-align: left;
                           vertical-align: bottom; }
+  /* ⭐ Et sauf celles qui portent une app : l'icône REMPLACE le nom, l'en-tête se redresse.
+     Une icône carrée de 18 px nomme la colonne mieux qu'un nom couché, et sans sa hauteur —
+     un nom d'app couché prenait jusqu'à 121 px à lui seul. Les autres en-têtes (« Upd. ») restent
+     couchés, eux n'ont pas d'image pour les remplacer. */
+  .jours th.app { writing-mode: horizontal-tb; transform: none; text-align: center;
+                  vertical-align: bottom; padding: 0.35rem 0.2rem 0.45rem; }
+  .jours th.app .nom-app { display: none; }
+  .jours th.app .app-ico { margin-right: 0; }
 }
 tr.total td { font-weight: 700; border-top: 1px solid var(--border); }
+
+/* ── L'icône d'une app ───────────────────────────────────────────────────── */
+/* ⚠️ L'image d'Apple est CARRÉE : l'arrondi est posé par le système, jamais par le
+   fichier. Sans ce rayon, les icônes sortent en carrés nets au milieu d'une page qui
+   n'en a aucun. 22,37 % est l'approximation usuelle du « squircle » d'iOS.
+   ⚠️ flex: none — dans une ligne .kv, qui est un flex, l'icône se laisserait écraser
+   par un nom long et finirait en bandelette.
+   ⛔ AUCUNE LARGEUR NI HAUTEUR ICI. La taille est posée sur l'élément, par la page, qui
+   seule sait si l'icône accompagne un titre ou une ligne de tableau. Un « width: auto »
+   écrit ici pour empêcher l'étirement écrasait ces attributs et rendait les quatre icônes
+   en 512 × 512 — mesuré le 24/12/2026, et invisible tant qu'on ne mesure pas. */
+.app-ico { flex: none; border-radius: 22.37%;
+           vertical-align: -0.22em; margin-right: 0.4rem; }
+/* L'icône et sa version ne se séparent pas en fin de ligne : le nom d'un côté et
+   « 1.8 » de l'autre se lirait comme deux choses. */
+.attente-app { white-space: nowrap; }
+/* ⚠️ .f-tete est un flex qui pose DÉJÀ son écart (gap) : y laisser la marge de .app-ico
+   doublerait l'espace entre l'icône et le titre de la fiche. */
+.fiche .f-tete .app-ico { margin-right: 0; }
 
 /* ── Key/value lists ─────────────────────────────────────────────────────── */
 .kv { display: flex; justify-content: space-between; gap: 1rem; padding: 0.38rem 0;

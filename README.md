@@ -96,6 +96,64 @@ It shows the **busiest day of the last seven, never a sum**: a temporary IPv6 ad
 every day, and the same computer would count seven times in a week. The page that displays
 the version may read the same file — the user-agent prefix is what keeps visitors out.
 
+### App icons
+
+Wherever an app is named — the sales table, the installs table, the countries, the listings,
+the version history — its **icon is shown beside the name**, at a size that fits where it sits
+(18 px in a row, 20 in a sub-heading, 24 in a card title).
+
+The generator fetches each icon **once** from Apple's public lookup, by the app identifier
+already in your configuration, and keeps it under `icones/`. Nothing is asked of Apple when
+the page is opened: a private dashboard should not tell a third party who reads it, and when.
+Icons are re-fetched after 30 days.
+
+- ⛔ **The extension is read from the bytes, not from the address.** Apple's `artworkUrl512`
+  ends in `.png` and serves a **JPEG**. Served as `image/png` behind the `nosniff` header this
+  dashboard sets, the browser refuses to draw it — and a missing image is not noticed.
+- **The address carries a fingerprint** (`?v=…`). The service worker serves images
+  **cache-first**, counting on an address that changes with the content; at a fixed address a
+  re-fetched icon would stay the old one forever.
+- ⭐ **In the installs table, on a phone, the icon replaces the name** and the header stands
+  up again. A square 18 px icon names the column better than a name laid on its side, and
+  without the height it cost — the header went from 121 px to 38. The other headers stay
+  rotated: they have no image to replace them.
+- **An app without an icon is not a failure**: the line keeps its name alone, as before. If
+  Apple cannot be reached the dashboard is built all the same, and says which icon is missing.
+
+### Agents & web tools
+
+What an agent finds on your site: a web app it can drive, and the
+[WebMCP](https://github.com/webmachinelearning/webmcp) tools a page declares.
+
+**A WebMCP lives in the browser.** Its tools act on the page already loaded, so their calls
+never reach your server. The log can therefore say only two things, and this section keeps
+them apart — confusing them is how you end up reading a use where there was only a visit:
+
+- **Times offered** — the module file was loaded, so the tools were put in front of someone.
+  An ordinary visit does that, including a visitor who will never know the tools are there.
+- **Tool calls** — a file that *only* a tool call asks for was fetched. There, a tool really
+  served. Declare it under `appels`; leave it out when no such file exists.
+
+**It is the gap between the two that informs, never either one alone.** Measured here on
+24 December 2026: the directory offered its tools **238 times for 4 calls**. The second figure
+alone would read as silence, the first alone as a success.
+
+⚠️ **When calls cannot be seen at all, the card says so.** The web reader's sixteen tools read
+the document already loaded: not one of their calls leaves a trace. Its `muet` sentence is
+printed on the card, because showing only « 98 times offered » would be a lie by omission.
+
+- **Tool calls are a floor.** A browser that kept the file in its cache calls without being
+  counted.
+- **The number of tools is counted in the module** (`source`), never written in the
+  configuration: a figure written by hand goes stale at the first tool added, and nobody
+  re-reads a number that looks right.
+- Totals run **from the first day seen**, not over the window: these are counted in tens over
+  months, and thirty days would read zero. The day-by-day bars stay inside the window.
+- Robots, indexing engines and the addresses your classifier excludes — yours, at home — are
+  left out of every figure. Without that last rule the section shows your own tests and
+  nothing else: on the day it was written, 21 of the 25 calls in the log were a `curl` or a
+  headless Chrome from the author's own connection.
+
 ### To the App Store
 
 Clicks on your `/go/` links, **humans on one side, the total on the other**.

@@ -19,6 +19,27 @@
       "classement": null,
       "_page_surveillee": "Optional: a page you want to know whether indexing robots visit. The dashboard warns you when a crawler visits the site without ever opening that one.",
       "page_surveillee": null,
+      "_agents": "Optional: what an agent finds on the site. A WebMCP lives in the browser, so its tool calls never reach the server \u2014 the log can only say two things, and the section keeps them apart. \u00ab chemins \u00bb is the module file: loading it means the tools were OFFERED, which an ordinary visit already does. \u00ab appels \u00bb is a file that ONLY a tool call asks for, so it proves a tool was really used; leave it out when there is none. \u00ab source \u00bb points at the module so the number of tools is counted, never written here. \u00ab mesure \u00bb is \"pages\" for a plain page, \"outils\" for a tool module. \u00ab muet \u00bb is the sentence the card shows when calls cannot be seen at all \u2014 say so rather than let the reader take \"offered\" for a use.",
+      "agents": [
+        {
+          "nom": "My web app",
+          "chemins": [
+            "/app"
+          ],
+          "mesure": "pages"
+        },
+        {
+          "nom": "WebMCP \u00b7 my tools",
+          "chemins": [
+            "/webmcp-tools.js"
+          ],
+          "appels": [
+            "/data/tools-data.json"
+          ],
+          "source": "~/sites/example/public/webmcp-tools.js",
+          "mesure": "outils"
+        }
+      ],
       "_telechargements": "Optional: files you hand out from the site, an app outside any store for instance. Counted since they went online, humans apart, once per address and per day, 304s included (a CDN serves from its cache). « mises_a_jour » is optional too: the file the installed app reads to look for an update, and the start of the user-agent it sends — the dashboard then counts the copies in use.",
       "telechargements": [
         {
@@ -54,8 +75,10 @@
   ],
   "appstore": {
     "_cle": "App Store Connect key with the Sales role. The .p8 must sit next to the .env file, named AuthKey_<KEY_ID>.p8. It never leaves the machine.",
-    "_monnaie": "Optional: the currency you read every day, shown first on the revenue card. Amounts are NEVER converted or summed — Apple pays each country in its own currency — but ordered by the plain number the weakest one leads, and a sale of 1759 in a low-unit currency stands in large type in front of a far larger amount. Absent, the largest number leads.",
+    "_monnaie": "Optional: the currency everything is read in. It leads the revenue card, and with \"cours\" below the other currencies are converted into it to give one total. Absent, the largest number leads and nothing is summed.",
     "monnaie": null,
+    "_cours": "Optional, needs \"monnaie\": approximate rates, written down rather than fetched. \"taux\" reads \"1 reference currency = this much\"; \"date\" is shown on the card so an old rate can be seen. Deliberately NOT updated every day: the total is labelled \"\u2248\", Apple converts at its own rate on the day it pays, and a few per cent of drift is noise. Refresh by hand now and then (open.er-api.com, no key, 166 currencies \u2014 the ECB publishes only thirty and not the Chilean peso). A currency missing from this list is NOT dropped in silence: the card names it and leaves it out of the total, which is how a new selling country announces itself.",
+    "cours": null,
     "env": "~/.appstore/ventes.env",
     "rapports": "logs/appstore",
     "apps": [

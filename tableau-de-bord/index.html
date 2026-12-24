@@ -15,7 +15,7 @@
 <!-- ⚠️ The fingerprint forces the stylesheet to be re-read when it changes: a browser
      holding the old one renders a page of unknown classes, and the SVGs fall back to
      their default size — 300 × 150 pixels. Bump it on every CSS change. -->
-<link rel="stylesheet" href="/style.css?v=14">
+<link rel="stylesheet" href="/style.css?v=15">
 </head>
 <body>
 <div class="enveloppe">
@@ -129,6 +129,36 @@
     'Linux':       '<circle cx="12" cy="12" r="8"/><path d="M9.5 10v1M14.5 10v1M9 16c1.8 1.4 4.2 1.4 6 0"/>',
     'other':       '<circle cx="12" cy="12" r="7.5"/><path d="M12 8v5M12 16v.5"/>'
   };
+  // L'icône d'une app, par son NOM — c'est ainsi que la page les désigne partout. Les
+  // fichiers sont pris une fois chez Apple par le générateur et servis depuis le tableau de
+  // bord : rien ne part chez Apple quand on ouvre la page.
+  // ⚠️ Une app sans icône rend '' : la ligne garde son nom seul, comme avant. Aucune
+  // rubrique ne doit dépendre de la présence d'une image.
+  var ICONES = {};
+  function iconeApp(nom, px, seule) {
+    var src = ICONES[nom];
+    if (!src) return '';
+    // Le nom est écrit juste à côté : alt vide et aria-hidden, le lire deux fois gênerait.
+    // « seule » est le cas du tableau des installations, où l'icône REMPLACE le nom sur un
+    // téléphone : là elle doit le porter, sinon la colonne n'a plus d'intitulé du tout.
+    return '<img class="app-ico" src="' + e(src) + '" width="' + px + '" height="' + px
+         + (seule ? '" alt="' + e(nom) + '"' : '" alt="" aria-hidden="true"')
+         + ' loading="lazy">';
+  }
+
+  // ⭐ Une app n'est pas toujours nommée TOUTE SEULE : « <app> for Mac » est le libellé d'un
+  // téléchargement, « <app> web reader » le nom d'une entrée d'outils. On cherche donc le nom
+  // d'app CONTENU dans le libellé — le PLUS LONG d'abord, sans quoi un nom composé se verrait
+  // coiffé par le nom court dont il dérive, qui en est un préfixe.
+  function iconePour(libelle, px) {
+    if (!libelle) return '';
+    var noms = Object.keys(ICONES).sort(function (a, b) { return b.length - a.length; });
+    for (var i = 0; i < noms.length; i++) {
+      if (libelle.indexOf(noms[i]) !== -1) return iconeApp(noms[i], px);
+    }
+    return '';
+  }
+
   function silhouette(nom) {
     var d = SILHOUETTES[nom] || SILHOUETTES['other'];
     return '<svg class="appareil" viewBox="0 0 24 24" width="17" height="17" fill="none"'
@@ -197,7 +227,9 @@
 
   function fiche(o) {
     return '<div class="fiche' + (o.large ? ' large' : '') + '">'
-      + '<div class="f-tete">' + picto(o.picto) + '<span>' + e(o.titre) + '</span></div>'
+      // ⭐ Si l'on parle d'une app, son icône vaut mieux que le pictogramme de la catégorie :
+      // un ⬇ générique au-dessus de « <app> for Mac » ne disait pas DE QUOI il s'agit.
+      + '<div class="f-tete">' + (o.icone || picto(o.picto)) + '<span>' + e(o.titre) + '</span></div>'
       + '<div class="f-chiffre">' + e(o.chiffre) + '</div>'
       + '<div class="f-unite">' + e(o.unite) + '</div>'
       + (o.courbe || '')
@@ -273,17 +305,34 @@
       var rec = (a.recettes || [])[0];
       if (rec) {
         var achats = a.apps.reduce(function (t, x) { return t + x.achats; }, 0);
-        // ⚠️ Every currency, never summed: Apple pays each country in its own. Until
-        // 06/11/2026 only the first was shown, and the EUR and GBP sales were invisible.
-        var autres = a.recettes.slice(1).map(function (r) {
-          // Non-breaking spaces: a narrow tile wraps between amounts, never inside one.
-          return '+ ' + r.montant.toFixed(2) + ' ' + r.monnaie;
-        }).join(' ');
-        fiches += fiche({
-          picto: 'sous', titre: 'Revenue', chiffre: rec.montant.toFixed(2),
-          unite: rec.monnaie + (autres ? ' ' + autres : ' since the start'),
-          ref: achats + ' purchase' + (achats > 1 ? 's' : '') + (autres ? ' since the start' : ' in all')
-        });
+        var tt = a.recettes_total;
+        if (tt) {
+          // ⭐ Additionner demande un cours, donc une ESTIMATION — écrite comme telle, « ≈ ».
+          // Quatre monnaies côte à côte posaient « combien en tout ? » en énigme ; le total y
+          // répond, et le détail passe dessous, car c'est lui qu'Apple verse réellement.
+          fiches += fiche({
+            picto: 'sous', titre: 'Revenue', chiffre: '≈ ' + tt.montant.toFixed(2),
+            unite: tt.monnaie + ' estimated, ' + a.recettes.length + ' currencies'
+                 + (tt.manquantes.length ? ' (' + tt.manquantes.join(', ') + ' left out)' : ''),
+            ref: achats + ' purchase' + (achats > 1 ? 's' : '') + ' · '
+               + a.recettes.map(function (r) {
+                   // Insécables : la ligne peut passer entre deux montants, jamais dedans.
+                   return r.montant.toFixed(2) + ' ' + r.monnaie; }).join(' + ')
+          });
+        } else {
+          // ⚠️ Sans cours — réseau coupé, ou monnaie unique qui n'a rien à quoi s'ajouter :
+          // l'affichage d'avant le 04/12/2026, jamais un total muet. Chaque monnaie y est
+          // écrite, car jusqu'au 06/11/2026 seule la première l'était et les ventes EUR et
+          // GBP étaient invisibles.
+          var autres = a.recettes.slice(1).map(function (r) {
+            return '+ ' + r.montant.toFixed(2) + ' ' + r.monnaie;
+          }).join(' ');
+          fiches += fiche({
+            picto: 'sous', titre: 'Revenue', chiffre: rec.montant.toFixed(2),
+            unite: rec.monnaie + (autres ? ' ' + autres : ' since the start'),
+            ref: achats + ' purchase' + (achats > 1 ? 's' : '') + (autres ? ' since the start' : ' in all')
+          });
+        }
       }
     }
 
@@ -310,7 +359,7 @@
         var tot7 = sept.reduce(function (a, x) { return a + x.humains; }, 0);
         var es = t.en_service;
         fiches += fiche({
-          picto: 'telech', titre: t.nom, chiffre: t.humains,
+          picto: 'telech', icone: iconePour(t.nom, 16), titre: t.nom, chiffre: t.humains,
           unite: 'human download' + (t.humains > 1 ? 's' : '')
             + (t.depuis ? ' since ' + jourCourt(t.depuis) : ''),
           courbe: courbe(sept.map(function (x) { return x.humains; })),
@@ -329,7 +378,12 @@
     attente = attente.filter(function (v, i, t) { return t.indexOf(v) === i; });
     if (attente.length) {
       alertes += '<div class="alerte-ligne">' + picto('attente') + '<div><div class="a-txt">'
-        + e(attente.join(', ')) + ' is awaiting submission</div>'
+        // Chaque version porte son icône : la ligne nomme deux ou trois apps à la fois, et
+        // sans elles on lit « <app> 1.8, <autre app> 1.2.1 » comme une seule chaîne.
+        + attente.map(function (v) {
+            return '<span class="attente-app">' + iconePour(v, 16) + e(v) + '</span>';
+          }).join(', ')
+        + ' is awaiting submission</div>'
         + '<div class="a-det">The listing is ready; the version has not gone out.</div></div></div>';
     }
     (d.sites || []).forEach(function (s) {
@@ -478,7 +532,7 @@
     return (s.telechargements || []).map(function (t) {
       var jours = t.serie.map(function (x) { return x.jour; });
       var es = t.en_service;
-      var h = '<div class="carte"><h3>' + e(t.nom) + '</h3>'
+      var h = '<div class="carte"><h3>' + iconePour(t.nom, 20) + e(t.nom) + '</h3>'
         + '<p class="sous">' + e(s.nom) + e(t.chemin)
         + (t.depuis ? ' — online since ' + e(jourCourt(t.depuis)) : '') + '</p>'
         + '<div class="tuiles">' + tuile(t.humains, 'by a human', true) + tuile(t.total, 'in all')
@@ -503,6 +557,51 @@
         + 'classifier excludes — yours, at home; « in all » keeps curl and the addresses not '
         + 'yet classified. « In use » is the busiest day of the last seven, '
         + 'never a sum: a temporary IPv6 address changes every day.</p></div>';
+    }).join('');
+  }
+
+  // ─────────────────────── Ce qu'un agent trouve sur le site ───────────────────────
+  // ⛔ DEUX CHIFFRES QUI NE DISENT PAS LA MÊME CHOSE, et c'est tout l'intérêt de la carte :
+  // « offered » ne prouve qu'une visite — le module est chargé par quiconque ouvre la page,
+  // y compris un humain qui ne saura jamais que des outils sont là. « called » prouve qu'un
+  // outil a servi. Les montrer côte à côte est la seule façon honnête de les lire ; le
+  // second seul ferait croire à un silence, le premier seul à un succès.
+  function agents(s) {
+    var liste = s.agents || [];
+    if (!liste.length) return '';
+    return liste.map(function (t) {
+      var page = t.mesure === 'pages';
+      var jours = t.serie.map(function (x) { return x.jour; });
+      var h = '<div class="carte"><h3>' + iconePour(t.nom, 20) + e(t.nom) + '</h3>'
+        + '<p class="sous">' + e(s.nom) + e(t.chemins.join(' · '))
+        + (t.outils ? ' — ' + t.outils + ' tools' : '')
+        + (t.depuis ? ' — seen since ' + e(jourCourt(t.depuis)) : '') + '</p>'
+        + '<div class="tuiles">'
+        + tuile(t.offerts, page ? 'views' : 'times offered', t.appels == null)
+        + tuile(t.offerts_adresses, 'addresses')
+        + (t.appels != null ? tuile(t.appels, 'tool calls', true)
+                            : '') + '</div>';
+      if (jours.length) {
+        h += '<p class="sous">' + (page ? 'Views' : 'Offered') + ', day by day</p>'
+          + barres(t.serie.map(function (x) { return x.offerts; }), jours);
+        if (t.appels != null) {
+          h += '<p class="sous">Tool calls, day by day</p>'
+            + barres(t.serie.map(function (x) { return x.appels; }), jours);
+        }
+      }
+      // ⭐ La carte DIT ce qu'elle ne peut pas savoir. Sans cette phrase, un lecteur prendrait
+      // « times offered » pour un usage — ce qui est exactement le contresens à éviter.
+      if (t.muet) h += '<p class="note">⚠️ ' + e(t.muet) + '</p>';
+      else if (t.appels != null) {
+        h += '<p class="note">« Tool calls » counts the requests that only a tool call can '
+          + 'make; a browser that kept the file in its cache calls without being counted, so '
+          + 'the figure is a floor. « Times offered » is just the module being loaded — a '
+          + 'visit, not a use.</p>';
+      }
+      return h + '<p class="note">Totals run from the first day seen, not over the window: '
+        + 'these are counted in tens over months, and thirty days would read zero. Robots, '
+        + 'indexing engines and the addresses the classifier excludes — yours, at home — are '
+        + 'left out of every figure.</p></div>';
     }).join('');
   }
 
@@ -663,12 +762,16 @@
       + '<p class="sous">' + e(a.depuis) + ' → ' + e(a.jusqu_a) + ' · ' + a.journees + ' days</p>'
       + '<div class="tuiles">' + tuile(tot.neufs, 'installs', true)
       + tuile(tot.achats, 'purchases')
-      + (a.recettes.length ? tuile(a.recettes[0].montant.toFixed(2) + ' ' + a.recettes[0].monnaie,
-                                   'in revenue') : '')
+      + (a.recettes_total
+          ? tuile('≈ ' + a.recettes_total.montant.toFixed(2) + ' '
+                  + a.recettes_total.monnaie, 'in revenue, estimated')
+          : (a.recettes.length
+              ? tuile(a.recettes[0].montant.toFixed(2) + ' ' + a.recettes[0].monnaie, 'in revenue')
+              : ''))
       + '</div>'
       + '<table><thead><tr><th>App</th><th>Installs</th><th>Re-dl</th><th>Upd.</th><th>Purch.</th></tr></thead><tbody>'
       + a.apps.map(function (x) {
-          return '<tr><td>' + e(x.nom) + '</td><td class="n">' + n(x.neufs) + '</td><td class="n">'
+          return '<tr><td>' + iconeApp(x.nom, 18) + e(x.nom) + '</td><td class="n">' + n(x.neufs) + '</td><td class="n">'
                + n(x.repris) + '</td><td class="n">' + n(x.maj) + '</td><td class="n">'
                + (x.achats || '—') + '</td></tr>';
         }).join('')
@@ -676,9 +779,21 @@
       + n(tot.repris) + '</td><td class="n">' + n(tot.maj) + '</td><td class="n">' + tot.achats
       + '</td></tr></tbody></table>';
     if (a.recettes.length > 1) {
+      // ⚠️ La liste est ce qu'Apple VERSE, chaque pays dans sa monnaie ; le total est une
+      // estimation à un cours daté. La date et la source sont écrites pour qu'on puisse le
+      // refaire — et parce qu'un cours vieux de huit jours doit se voir.
+      var ttn = a.recettes_total;
       h += '<p class="note">Revenue: ' + a.recettes.map(function (r) {
         return r.montant.toFixed(2) + ' ' + r.monnaie; }).join(' · ')
-        + ' — never summed across currencies.</p>';
+        + (ttn
+            ? ' — ≈ ' + ttn.montant.toFixed(2) + ' ' + ttn.monnaie + ' in all, at the rate of '
+              + e(ttn.date) + '. An estimate at an approximate rate: Apple converts at its '
+              + 'own, on the day it pays.'
+              + (ttn.manquantes.length
+                  ? ' ' + ttn.manquantes.join(', ') + ' has no rate and is left out of the total.'
+                  : '')
+            : ' — no rate at hand, so not summed across currencies.')
+        + '</p>';
     }
     h += '</div>';
 
@@ -707,7 +822,13 @@
             return tous.reduce(function (t, nom) { return t + (x[nom] || 0); }, 0);
           }), jours, reperes)
         + '<table class="jours"><thead><tr><th>Day</th>'
-        + cols.map(function (c) { return '<th>' + e(c.nom) + '</th>'; }).join('')
+        + cols.map(function (c) {
+            // ⭐ Sous 560 px, l'icône REMPLACE le nom et l'en-tête se redresse : une icône
+            // carrée de 18 px dit la colonne mieux qu'un nom couché, et sans la hauteur
+            // qu'il coûtait. Le nom reste écrit pour les grands écrans.
+            return '<th class="app">' + iconeApp(c.nom, 18, true)
+                 + '<span class="nom-app">' + e(c.nom) + '</span></th>';
+          }).join('')
         + '<th>Upd.</th></tr></thead><tbody>'
         + a.serie.slice(-7).reverse().map(function (x) {
             return '<tr><td>' + e(jourCourt(x.jour)) + '</td>'
@@ -726,7 +847,7 @@
         + avecPays.map(function (x) {
             var max = x.pays.reduce(function (t, p) { return Math.max(t, p.n); }, 1);
             return (avecPays.length > 1
-                    ? '<h3 style="margin-top:1rem">' + e(x.nom) + '</h3>' : '')
+                    ? '<h3 style="margin-top:1rem">' + iconeApp(x.nom, 20) + e(x.nom) + '</h3>' : '')
               + '<table><tbody>' + x.pays.map(function (p) {
                   return '<tr><td>' + drapeau(p.code) + ' ' + e(p.code || '?') + '</td>'
                        + '<td style="width:52%"><div class="jauge"><i style="width:'
@@ -755,7 +876,7 @@
     if (!f) return '';
     var h = '<div class="carte"><h3>Listing status</h3><p class="sous">Versions on sale and in preparation</p>';
     f.apps.forEach(function (a) {
-      h += '<div class="kv"><span><b>' + e(a.nom) + '</b></span><span class="v">'
+      h += '<div class="kv"><span>' + iconeApp(a.nom, 18) + '<b>' + e(a.nom) + '</b></span><span class="v">'
          + a.plateformes.map(function (p) {
              return e(p.nom.replace('_OS', '').replace('MAC', 'Mac').replace('TV', 'TV')) + ' '
                   + e(p.en_vente || '—');
@@ -770,7 +891,7 @@
     if (f.beta && f.beta.length) {
       h += '<div class="carte"><h3>TestFlight beta</h3><p class="sous">External groups</p>'
         + f.beta.map(function (b) {
-            return '<div class="kv"><span>' + e(b.app) + ' — ' + e(b.groupe) + '</span>'
+            return '<div class="kv"><span>' + iconeApp(b.app, 16) + e(b.app) + ' — ' + e(b.groupe) + '</span>'
                  + '<span class="v"><b>' + (b.testeurs == null ? '?' : b.testeurs) + '</b> testers '
                  + (b.lien_public ? '<span class="puce ok">public link</span>'
                                   : '<span class="puce alerte">no public link</span>') + '</span></div>';
@@ -782,7 +903,7 @@
   function versions(liste) {
     if (!liste || !liste.length) return '';
     return liste.map(function (a) {
-      return '<div class="carte"><h3>' + e(a.app) + '</h3>'
+      return '<div class="carte"><h3>' + iconeApp(a.app, 24) + e(a.app) + '</h3>'
         + '<p class="sous">' + a.versions.length + ' version' + (a.versions.length > 1 ? 's' : '') + ' · “created” is the day the '
         + 'listing was opened, “on sale from” that of the first installs</p>'
         + '<table><thead><tr><th>Version</th><th>Created</th><th>On sale from</th><th>Installs</th>'
@@ -1059,6 +1180,7 @@
       if (d.accent) {
         document.documentElement.style.setProperty('--accent', d.accent);
       }
+      ICONES = d.icones || {};
       document.getElementById('quand').textContent =
         'snapshot of ' + (d.genere_le || '').slice(0, 16).replace('T', ' at ');
       var h = '';
@@ -1082,6 +1204,7 @@
       bloc('audience', 'What people take away', joindre(function (s) {
         return (s.imports && s.imports.total) ? imports(s) : '';
       }));
+      bloc('audience', 'Agents & web tools', joindre(agents));
       bloc('audience', 'Indexing', joindre(moteurs));
       bloc('audience', 'Mastodon', (d.fils && d.fils.length) ? fils(d.fils) : '');
       bloc('store', 'To the App Store', joindre(function (s) {

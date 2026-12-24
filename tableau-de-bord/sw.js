@@ -12,8 +12,8 @@
  * cache ne sert que de filet. La feuille porte une empreinte ?v=N : son adresse change avec
  * elle, le cache ne peut pas mentir.
  */
-var CACHE = 'tdb-2';   // ⚠️ à changer dès qu'une réponse ne doit plus être servie d'avant
-var SOCLE = ['/', '/index.html', '/style.css?v=3', '/icone.svg', '/icone-180.png',
+var CACHE = 'tdb-3';   // ⚠️ à changer dès qu'une réponse ne doit plus être servie d'avant
+var SOCLE = ['/', '/index.html', '/style.css?v=15', '/icone.svg', '/icone-180.png',
              '/icone-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', function (ev) {
